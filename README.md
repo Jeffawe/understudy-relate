@@ -1,169 +1,132 @@
-# understudy
+# Understudy × Relate
 
-![understudy — record a flow once, replay it as a test](https://understudy.jeffawe.dev/og.png)
+An AI agent's end-to-end testing memory, kept as a graph in one Relate file,
+so the agent can reach goals no recorded test covers by following how the
+tests connect.
 
-[![npm](https://img.shields.io/npm/v/@jeffawe/understudy)](https://www.npmjs.com/package/@jeffawe/understudy)
+[Understudy](https://github.com/Jeffawe/UnderStudy) (`@jeffawe/understudy` on
+npm) tests web apps from flows recorded once and remembered: you say "test
+checkout" and it runs. It calls no model; the agent does the judging. This
+entry puts its memory, and its planning, on Relate.
 
-End-to-end tests for your own web apps, without clicking through every flow by
-hand. Record a flow once. Understudy remembers it, replays it as a test,
-notices when the app changes, and can run goals you describe in words, even
-goals that need pieces of several recordings.
+## Use case
 
-It works on its own from the command line, and plugs into an AI agent (Claude
-Code, Codex, Cursor) over MCP. With an agent, Understudy never calls a model
-itself: the agent is the model.
+Recorded tests are islands. "Log in", "add to cart", "check out" and "request a
+return" each pass on their own, but nobody recorded "request a return as a new
+shopper", and that test needs all four, in the right order, joined in the
+right places. Working that out means following relationships:
 
-## How it works
+- **Flows and the app states they need.** `request-a-return` only works when
+  the shopper `has-order`; `check-out` makes that true but needs
+  `cart-has-item`; `add-to-cart` makes that true. Walk the graph back from the
+  goal and the plan falls out: `log-in → add-to-cart → check-out →
+  request-a-return`.
+- **Pages and the links between them.** `add-to-cart` starts on a product page
+  (`/products/:id`) you can't just type in. The page map knows earlier runs
+  went `Shop → Mugs → Stoneware mug`, so the plan clicks there, and trusts only
+  links a run actually walked, never an agent's unchecked guess.
+- **What memory is missing.** `apply-gift-card` needs `has-gift-card`, which
+  no flow can make true (the code comes by email). In documents that's
+  invisible; in the graph it's a state with edges in and none out, and
+  Understudy says so before anything runs.
 
-```text
-record  →  save  →  replay / run  →  findings
-```
+So an agent asked for a test nobody wrote gets a plan, the questions it must
+answer ("this needs an order: which flow makes one?" with the answers already
+found), and a run, all from connected memory.
 
-- **record**: click through a flow in your browser with the
-  [Understudy recorder](https://chromewebstore.google.com/detail/understudy-recorder/mdobdjogkgimabdpmbmhhcdeoahoapjf)
-  extension, or import a Playwright script. Passwords are never stored: a
-  password field is kept as a name like `SECRET.password`.
-- **save**: the flow is replayed in a fresh browser first and kept only if
-  every step passes, so memory holds only flows known to work.
-- **replay / run**: `replay` runs a flow by name; `run` finds the flow for a
-  goal you describe ("go to my basket") and runs it.
-- **findings**: every run reports console errors, failed requests, values that
-  didn't stick, and whether the flow took a different path than last time.
+## How it uses Relate
 
-A step can also wait for a person (a code from your phone), wait for a server
-response, or check how the flow ended. Anything that buys, books or deletes is
-marked destructive and only runs when you allow it.
+- **Mode: single file** (`demo/memory.rl`) for the memory, plus **in memory**
+  for planning.
+- **Why a single file:** the memory is something you keep, share and commit,
+  like a lockfile. One `.rl` file holds every document Understudy stores and
+  the graph between them; a fresh clone rebuilds everything from it. A Relate
+  file opens in one process at a time, and Understudy is several (an MCP server
+  that lives for hours, CLI commands that last seconds), so they work in a
+  SQLite copy and a short-lived child process rewrites the `.rl` shortly after
+  each change. Nothing outside the store adapter knows.
+- **Why in memory for planning:** each plan loads one app's flows and pages
+  into an in-memory Relate graph, asks it, and drops it. It can never disagree
+  with memory, and it never holds a file.
+- **What the graph models:**
 
-## Set up
+  ```text
+  (:Flow)-[:REQUIRES]->(:State)<-[:ESTABLISHES]-(:Flow)      what each flow needs, and makes true
+  (:Flow)-[:STARTS_ON|ENDS_ON]->(:Page)                      where flows begin and end
+  (:Page)-[:LINKS_TO {name, source}]->(:Page)                the page map; source = run | agent
+  (:Flow)-[:CUT_FROM {steps}]->(:Flow)                       segments cut from a recording
+  (:Flow)-[:EXTENDS]->(:Flow)                                a flow built on another
+  (:Run)-[:PLANNED {at}]->(:Flow)   (:Run)-[:RAISED]->(:Finding)   what ran, and what it found
+  ```
 
-You need **Node 22.13+**. Memory is kept in a SQLite file in `~/.understudy`
-unless you choose another database, so there is nothing else to install.
+  The planner's questions are Cypher. The route between two flows, through
+  links a run walked only:
+
+  ```cypher
+  MATCH p = ALL SHORTEST (:Page {sig: $from}) (()-[r:LINKS_TO WHERE r.source = 'run']->()){2,4} (:Page {sig: $to})
+  RETURN [x IN relationships(p) | x.name] AS clicks
+  ```
+
+  The trust rule sits inside the pattern, so the search never follows an
+  unchecked link.
+
+## Setup and run
+
+Needs **Node 22.13+**.
 
 ```bash
-npm install -g @jeffawe/understudy
-npx playwright install --only-shell chromium
-understudy config set EMBED_KEY="…"   # optional
+git clone https://github.com/Jeffawe/understudy-relate.git
+cd understudy-relate
+npm install
+npx playwright install --only-shell chromium   # the headless browser runs use
+npm run demo                                   # or: npm run demo -- --local
 ```
 
-Settings are written to `~/.understudy/understudy.env`, which only you can
-read. Already keep them in a file? Use `understudy config --env-file <path>`.
+`npm run demo` (about a minute) works on a copy of `demo/memory.rl` and runs
+the real CLI, printing each command:
 
-| Setting | What it's for |
+1. `understudy flows small-goods`: the memory, rebuilt from the Relate file
+2. `understudy graph small-goods`: the graph, and what memory is missing
+3. `understudy run small-goods "request a return"`: the planner asks which flows
+   make `has-order` and `cart-has-item` true (the demo answers as an agent
+   would), joins four flows with a three-click route, and runs it headless
+   against [Small Goods](https://small-goods.vercel.app), a small store built for
+   this. `--local` serves the store from `demo/site` instead.
+4. The run, read back from the Relate file with Cypher.
+
+To query the memory yourself, install the [Relate CLI](https://relatedb.ai/docs/get-started/install):
+
+```bash
+relate query -d demo/memory.rl
+```
+
+```cypher
+MATCH (f:Flow)-[:REQUIRES]->(s:State) OPTIONAL MATCH (m:Flow)-[:ESTABLISHES]->(s)
+RETURN f.slug, s.name, collect(m.slug) AS madeBy;
+```
+
+With an agent: `.mcp.json` runs Understudy's MCP server on `demo/memory.rl`;
+open the folder in Claude Code and ask it to "request a return on small-goods".
+
+## Where the data lives
+
+| Path | What |
 | --- | --- |
-| `UNDERSTUDY_DB` | optional: where memory is kept. Not set: a SQLite file. See [Choosing a database](#choosing-a-database). |
-| `EMBED_KEY` | optional: a [Voyage](https://www.voyageai.com) key, to match goals by meaning rather than by flow name |
-| `UNDERSTUDY_<NAME>` | login values, e.g. `UNDERSTUDY_SECRET_PASSWORD` for `SECRET.password`. Not set? The terminal asks for it. |
+| `demo/memory.rl` | **The Relate store**: Small Goods' memory, every flow, page, run and the graph |
+| `demo/flows/` | How it was made: the scripts an agent drove, and its split of them into segments |
+| `demo/site/` | Small Goods, the store under test (plain HTML, deployed on Vercel) |
+| `src/store/relatedb.ts`, `src/store/relate-sync.ts` | Relate as a store: working copy, flush, rebuild |
+| `src/plan/graph.ts`, `src/plan/relate.ts` | The planning questions, and their Cypher |
 
-Another embedding model works too: set `EMBED_URL`, `EMBED_MODEL` and
-`EMBED_DIMS` for any OpenAI-style `/v1/embeddings` endpoint (OpenAI, Ollama…),
-then run `understudy calibrate <app> --template` to fit matching to it.
-
-### Choosing a database
-
-Understudy keeps flows, notes and findings in **SQLite** unless you say
-otherwise: a file at `~/.understudy/understudy.db`, nothing to set up. To use
-another database, set `UNDERSTUDY_DB` to its connection URL. The user name and
-password go in the URL:
+The memory was made with Understudy itself, against the live store:
 
 ```bash
-understudy config set UNDERSTUDY_DB="mongodb+srv://me:PASSWORD@cluster0.abcde.mongodb.net"
-understudy doctor    # connects, creates its tables or collections, and says what it found
+understudy import small-goods demo/flows/buy-and-return.spec.ts   # the agent's script
+understudy save <hash> "buy the stoneware mug and return it"     # proved by replaying it
+understudy replay small-goods buy-and-return --allow-purchases    # links recorded as walked
+understudy distill small-goods buy-and-return --save demo/flows/distill.json   # cut into segments
 ```
 
-| Database | `UNDERSTUDY_DB` |
-| --- | --- |
-| SQLite (default) | not set, or `sqlite:~/somewhere/understudy.db` for another file |
-| MongoDB / [Atlas](https://www.mongodb.com/atlas) | `mongodb+srv://user:password@cluster…` or `mongodb://user:password@host:27017` |
-| Postgres (also Neon, Supabase, CockroachDB, RDS…) | `postgres://user:password@host:5432/database` |
-| MySQL (also PlanetScale, TiDB…) | `mysql://user:password@host:3306/database` |
-| MariaDB | `mariadb://user:password@host:3306/database` |
-| SQL Server / Azure SQL | `sqlserver://user:password@host:1433/database` |
-| Oracle | `oracle://user:password@host:1521/service` |
-| [Relate](https://relatedb.ai) (a graph in one file) | `relate:~/somewhere/memory.rl` |
-
-- **The password stays on your machine.** `config set` writes it to
-  `~/.understudy/understudy.env`, which only you can read. `understudy config`
-  shows the database without the password. Using Understudy from an agent? You
-  can put `UNDERSTUDY_DB` in the `env` block of its MCP config instead.
-- **A password with `@ : / ? #` or `%` in it** must be URL-encoded (`@` is
-  `%40`): `node -p 'encodeURIComponent("my@pass")'`.
-- **Relate keeps memory as a graph in one `.rl` file** you can commit and open
-  with `relate query`. Understudy works in a SQLite copy of it, so the MCP
-  server and the CLI can share it, and writes the file shortly after each
-  change (or now: `understudy flush`).
-- **Drivers install themselves.** SQLite and MongoDB come with Understudy. The
-  first time you use Postgres, MySQL/MariaDB, SQL Server or Oracle, Understudy
-  installs its driver into `~/.understudy/drivers` (about a second, once). Set
-  `UNDERSTUDY_NO_INSTALL=1` to install it yourself instead
-  (`npm install -g pg`, `mysql2`, `mssql` or `oracledb`).
-- **It can share a database.** In a SQL database its tables are named
-  `understudy_flows`, `understudy_runs`, and so on. In MongoDB it uses a
-  database called `understudy`. `UNDERSTUDY_DB_NAME` changes that name.
-- **Switching database starts with an empty memory**: nothing is copied
-  across. `MONGODB_URI` from older versions still works.
-- Connecting to a local MySQL 8 without TLS? Add `?allowPublicKeyRetrieval=true`.
-  A local SQL Server with its own certificate? Add `?trustServerCertificate=true`.
-
-No Chrome? `understudy record myapp --new-browser --url https://your-app.example`
-records in a browser Understudy opens (run `npx playwright install chromium`
-once first).
-
-## Use it
-
-```bash
-understudy record myapp                     # record with the extension
-understudy save <hash> "log in as a member" # replay it, keep it if it passes
-understudy import myapp login.spec.ts       # or start from a Playwright script
-understudy flows myapp                      # what it knows how to do
-understudy replay myapp log-in-as-a-member  # run one flow
-understudy run myapp "sign in"              # find the flow for a goal, run it
-understudy findings myapp                   # what looked broken
-understudy emit myapp log-in-as-a-member    # export as a Playwright test
-```
-
-`understudy --help` lists everything else.
-
-## With an agent
-
-Add the MCP server; settings come from your env file, so keys never go in the
-agent's config or the chat:
-
-```bash
-claude mcp add understudy -- npx -y -p @jeffawe/understudy understudy-mcp --env-file ~/.understudy/understudy.env
-```
-
-```json
-{ "mcpServers": { "understudy": {
-    "command": "npx",
-    "args": ["-y", "-p", "@jeffawe/understudy", "understudy-mcp", "--env-file", "~/.understudy/understudy.env"]
-} } }
-```
-
-The agent can then recall and run flows, save what it explored, split flows
-into reusable pieces, and write down what it learns.
-[REASONER.md](REASONER.md) is how an agent should use it. Mid-run it may ask
-you to do a step only a person can do; answer in the chat.
-
-## Where your data goes
-
-Understudy has no server, no account and no telemetry.
-
-- **Recordings** stay in `~/.understudy`; the extension sends only to
-  Understudy on `127.0.0.1`.
-- **Flows, notes and findings** go to your database (the SQLite file, unless you chose another).
-- **Your embedding model** sees only short search texts (flow names, goals),
-  never steps, typed values or cookies.
-- **Passwords** are never stored.
-
-Recorder privacy policy:
-[understudy.jeffawe.dev/privacy.html](https://understudy.jeffawe.dev/privacy.html).
-
-## Learn more
-
-- [understudy.jeffawe.dev](https://understudy.jeffawe.dev): the overview
-- [REASONER.md](REASONER.md): for agents
-- [extension/README.md](extension/README.md): the Chrome recorder
-
-## License
-
-Apache-2.0, see [LICENSE](LICENSE).
+Everything else Understudy does (recording in Chrome, drift, findings, branch
+variants, seven other databases) is in its
+[main repository](https://github.com/Jeffawe/UnderStudy).
