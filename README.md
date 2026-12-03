@@ -105,8 +105,9 @@ MATCH (f:Flow)-[:REQUIRES]->(s:State) OPTIONAL MATCH (m:Flow)-[:ESTABLISHES]->(s
 RETURN f.slug, s.name, collect(m.slug) AS madeBy;
 ```
 
-With an agent: `.mcp.json` runs Understudy's MCP server on `demo/memory.rl`;
-open the folder in Claude Code and ask it to "request a return on small-goods".
+With an agent: `.mcp.json` runs Understudy's MCP server on `demo/memory.rl`,
+so an agent working in this folder can ask it to "request a return on
+small-goods" and answer the planner's questions itself.
 
 ## Where the data lives
 
