@@ -57,12 +57,11 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "bson": "^7.3.4",
     "dotenv": "^17.2.3",
-    "mongodb": "^7.9.0",
     "pixelmatch": "^7.2.0",
     "playwright": "^1.62.1",
     "pngjs": "^7.0.0",
-    "typescript": "^5.9.3",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -72,19 +71,26 @@
     "@types/pg": "^8.23.1",
     "@types/pngjs": "^6.0.5",
     "dom-accessibility-api": "^0.7.1",
+    "mongodb": "^7.9.0",
     "mssql": "^12.8.4",
     "mysql2": "^3.26.0",
     "oracledb": "^26.1.0",
     "pg": "^8.23.1",
-    "tsx": "^4.20.6"
+    "tsx": "^4.20.6",
+    "typescript": "^5.9.3"
   },
   "peerDependencies": {
+    "mongodb": "^7.9.0",
     "mssql": "^12.8.4",
     "mysql2": "^3.26.0",
     "oracledb": "^26.1.0",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "typescript": "^5.9.3"
   },
   "peerDependenciesMeta": {
+    "mongodb": {
+      "optional": true
+    },
     "mssql": {
       "optional": true
     },
@@ -95,6 +101,9 @@
       "optional": true
     },
     "pg": {
+      "optional": true
+    },
+    "typescript": {
       "optional": true
     }
   },

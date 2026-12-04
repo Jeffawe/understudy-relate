@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 
 process.env.UNDERSTUDY_DB_NAME = 'understudy_test_queries';
 const { dropAll, close, connect, ensureSchema } = await import('../src/store/db.js');
-const { ObjectId } = await import('mongodb');
+const { ObjectId } = await import('bson');
 
 interface Thing {
   _id?: InstanceType<typeof ObjectId>;
@@ -71,7 +71,7 @@ test('$in $nin $ne $gt $lt, $regex, $elemMatch, $and $or', async () => {
 test('by id, projection, sort, limit, count, distinct', async () => {
   const c = await things();
   const one = (await c.findOne({ app: 'a', slug: 'one' }))!;
-  assert.ok(one._id instanceof ObjectId);
+  assert.equal((one._id as { _bsontype?: string })._bsontype, 'ObjectId', 'an id comes back as an ObjectId (the driver and Understudy load different copies of bson, so not instanceof)');
   assert.ok(one.at instanceof Date, 'dates come back as dates');
   assert.equal((await c.findOne({ _id: one._id }))?.slug, 'one');
   assert.deepEqual(await slugs({ app: 'a', _id: { $ne: one._id } }), ['three', 'two']);
@@ -141,7 +141,7 @@ test('replace, delete, and unique keys', async () => {
   assert.equal((await c.deleteOne({ app: 'b' })).deletedCount, 0);
   assert.equal(await c.countDocuments({ app: 'b' }), 0);
   const { insertedId } = await c.insertOne({ app: 'e', slug: 'x' });
-  assert.ok(insertedId instanceof ObjectId);
+  assert.equal((insertedId as unknown as { _bsontype?: string })._bsontype, 'ObjectId');
 });
 
 test('ids and dates stay themselves: inserted with their own _id, or set by an update', async () => {
@@ -152,9 +152,11 @@ test('ids and dates stay themselves: inserted with their own _id, or set by an u
   await t.insertOne({ _id: own, app: 'ids', slug: 'own-id', at });
   await t.updateOne({ _id: own }, { $set: { nested: { flow: 'x' }, ref, refs: [ref] } as never });
   const back = (await t.findOne({ _id: own })) as unknown as { _id: unknown; at: unknown; ref: unknown; refs: unknown[] };
-  assert.ok(back._id instanceof ObjectId && back._id.equals(own), `_id came back as ${JSON.stringify(back._id)}`);
-  assert.ok(back.ref instanceof ObjectId && back.ref.equals(ref), 'an ObjectId set by $set');
-  assert.ok(back.refs[0] instanceof ObjectId, 'and one inside an array');
+  // Not instanceof: MongoDB's driver returns its own copy of the class.
+  const isId = (v: unknown, of: InstanceType<typeof ObjectId>) => (v as { _bsontype?: string })._bsontype === 'ObjectId' && String(v) === of.toHexString();
+  assert.ok(isId(back._id, own), `_id came back as ${JSON.stringify(back._id)}`);
+  assert.ok(isId(back.ref, ref), 'an ObjectId set by $set');
+  assert.ok(isId(back.refs[0], ref), 'and one inside an array');
   assert.ok(back.at instanceof Date && +back.at === +at);
   await t.deleteOne({ _id: own });
 });
